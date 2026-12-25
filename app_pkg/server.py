@@ -62,7 +62,9 @@ class AppState:
         self._recent_buffer = ""
         self._recent_ts = 0.0
         self.settings: dict[str, Any] = {
-            "terminal_mode": False,
+            # Default True: Ctrl+Shift+V pastes natively into xfce4-terminal/other terminals
+            # AND pastes plain text into Chrome, Electron, Antigravity, Firefox, GTK/Qt apps.
+            "terminal_mode": True,
             "append_enter": False,
             "append_space": False,
             "restore_clipboard": False,

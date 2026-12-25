@@ -956,6 +956,11 @@ class MainWindow(QMainWindow):
         self.hotkey_check.toggled.connect(self._on_hotkey_toggled)
         hl.addWidget(self.hotkey_check)
 
+        self.terminal_mode_check = QCheckBox("终端兼容粘贴 (Ctrl+Shift+V · 支持 xfce4-terminal)")
+        self.terminal_mode_check.setChecked(True)
+        self.terminal_mode_check.toggled.connect(self._on_terminal_mode_toggled)
+        hl.addWidget(self.terminal_mode_check)
+
         self.hotkey_status_label = QLabel("正在初始化 Alt+Shift 监听…")
         self.hotkey_status_label.setObjectName("hintLabel")
         hl.addWidget(self.hotkey_status_label)
@@ -1351,6 +1356,34 @@ class MainWindow(QMainWindow):
         self._run_bg(job)
 
     # ---- Hold Toggle & Race-Free Reconciler ----
+    def _on_terminal_mode_toggled(self, enabled: bool) -> None:
+        if hasattr(self, "tray_term_action"):
+            self.tray_term_action.blockSignals(True)
+            self.tray_term_action.setChecked(enabled)
+            self.tray_term_action.blockSignals(False)
+        port = self.cfg.bridge_port
+
+        def job() -> None:
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/settings",
+                    data=json.dumps({"terminal_mode": bool(enabled)}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=2.0):
+                    pass
+                msg = (
+                    "已开启终端粘贴模式 (Ctrl+Shift+V，兼容 xfce4-terminal 与浏览器)"
+                    if enabled
+                    else "已切换为普通粘贴模式 (Ctrl+V)"
+                )
+                self._safe_emit(self.signals.action_done, msg, True)
+            except Exception as exc:
+                self._safe_emit(self.signals.action_done, f"同步终端模式失败：{exc}", False)
+
+        self._run_bg(job)
+
     def _on_hotkey_toggled(self, enabled: bool) -> None:
         self.cfg.hotkey_enabled = enabled
         if enabled:
@@ -1521,11 +1554,14 @@ class MainWindow(QMainWindow):
 
         def job() -> None:
             try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/info", timeout=1.5) as r:
+                    info = json.loads(r.read().decode("utf-8"))
+                term_on = bool((info.get("settings") or {}).get("terminal_mode", True))
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/history", timeout=1.5) as r:
                     data = json.loads(r.read().decode("utf-8"))
                 hist = data.get("history") or []
                 latest = hist[0]["text"] if hist else "服务已运行，等待手机输入…"
-                self._safe_emit(self.signals.bridge_status, True, str(latest))
+                self._safe_emit(self.signals.bridge_status, True, json.dumps({"latest": str(latest), "terminal_mode": term_on}, ensure_ascii=False))
             except Exception:
                 self._safe_emit(self.signals.bridge_status, False, f"未检测到 {port} 同步服务")
 
@@ -1533,11 +1569,25 @@ class MainWindow(QMainWindow):
 
     def _handle_bridge_status(self, online: bool, latest: str) -> None:
         if online:
+            text_msg = latest
+            try:
+                parsed = json.loads(latest)
+                text_msg = str(parsed.get("latest", ""))
+                term_on = bool(parsed.get("terminal_mode", True))
+                self.terminal_mode_check.blockSignals(True)
+                self.terminal_mode_check.setChecked(term_on)
+                self.terminal_mode_check.blockSignals(False)
+                if hasattr(self, "tray_term_action"):
+                    self.tray_term_action.blockSignals(True)
+                    self.tray_term_action.setChecked(term_on)
+                    self.tray_term_action.blockSignals(False)
+            except Exception:
+                pass
             self.bridge_badge.setText(f"● 同步服务 {self.cfg.bridge_port} 在线")
             self.bridge_badge.setStyleSheet(
                 "background:rgba(52,211,153,0.13); border:1px solid rgba(52,211,153,0.3); color:#34d399; padding:5px 12px; border-radius:13px; font-size:12px; font-weight:600;"
             )
-            self.latest_text_label.setText(latest)
+            self.latest_text_label.setText(text_msg)
         else:
             self.bridge_badge.setText("○ 同步服务离线")
             self.bridge_badge.setStyleSheet(
@@ -1591,6 +1641,14 @@ class MainWindow(QMainWindow):
             lambda: self._on_hold_toggled(not self.adb.is_holding)
         )
         menu.addAction(self.tray_hold_action)
+
+        self.tray_term_action = QAction("终端粘贴 (Ctrl+Shift+V)", self)
+        self.tray_term_action.setCheckable(True)
+        self.tray_term_action.setChecked(True)
+        self.tray_term_action.toggled.connect(
+            lambda checked: self.terminal_mode_check.setChecked(checked)
+        )
+        menu.addAction(self.tray_term_action)
 
         menu.addSeparator()
 

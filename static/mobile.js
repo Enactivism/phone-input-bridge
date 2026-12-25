@@ -330,7 +330,6 @@
         body: JSON.stringify({
           delete_count: safeDelete,
           insert_text: safeInsert,
-          terminal_mode: prefs.terminalMode,
         }),
       });
       if (res.ok) {
@@ -419,7 +418,6 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
-          terminal_mode: prefs.terminalMode,
           append_enter: prefs.appendEnter,
           append_space: prefs.appendSpace,
           source: isAuto ? "mobile-auto" : "mobile",
@@ -473,6 +471,10 @@
     const pill = $("connStatus");
     try {
       const info = await api("/api/info");
+      if (info.settings && typeof info.settings.terminal_mode === "boolean") {
+        prefs.terminalMode = info.settings.terminal_mode;
+        $("optTerminal").checked = prefs.terminalMode;
+      }
       if (info.typer && info.typer.ready) {
         pill.className = "status-pill online";
         pill.innerHTML = '<span class="status-dot"></span>电脑就绪';
@@ -690,9 +692,19 @@
       prefs.appendSpace = e.target.checked;
       savePrefs();
     });
-    $("optTerminal").addEventListener("change", (e) => {
+    $("optTerminal").addEventListener("change", async (e) => {
       prefs.terminalMode = e.target.checked;
       savePrefs();
+      try {
+        await api("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ terminal_mode: prefs.terminalMode }),
+        });
+        showToast(prefs.terminalMode ? "已切换：Ctrl+Shift+V（支持终端）" : "已切换：Ctrl+V（通用）", "ok");
+      } catch (err) {
+        showToast(err.message, "err");
+      }
     });
     $("optEnterSend").addEventListener("change", (e) => {
       prefs.enterSend = e.target.checked;
