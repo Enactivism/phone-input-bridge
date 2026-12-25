@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d12">
+  <title>隔空输字 · 电脑端</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="desktop-body">
+  <header class="d-topbar">
+    <div class="d-brand">
+      <div class="d-logo">字</div>
+      <div>
+        <h1>隔空输字</h1>
+        <div class="d-sub">手机搜狗语音输入 → 文字自动出现在电脑当前光标处</div>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span id="backendStatus" class="status-pill"><span class="status-dot"></span>检测后端</span>
+      <a class="btn btn-sm" href="/mobile" target="_blank" rel="noopener">预览手机页</a>
+    </div>
+  </header>
+
+  <main class="d-layout">
+    <aside class="d-stack">
+      <section class="card">
+        <h2>
+          <span>手机扫码打开</span>
+          <span id="ifaceLabel" style="font-size:12px;font-weight:400;color:var(--ink-faint);">局域网</span>
+        </h2>
+        <div class="qr-frame">
+          <img id="qrImg" alt="手机扫码打开输入框" src="">
+        </div>
+        <select id="ifaceSelect" class="select" aria-label="选择局域网 IP"></select>
+        <div class="url-row">
+          <div id="urlBox" class="url-box">加载中...</div>
+          <button id="copyUrlBtn" class="btn btn-sm" type="button">复制</button>
+        </div>
+        <p class="hint">确保手机和电脑连在同一 Wi-Fi，扫码即可打开大输入框页面。</p>
+      </section>
+
+      <section class="card">
+        <h2>默认输入设置</h2>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <label class="toggle-row">
+            <span>终端粘贴 (Ctrl+Shift+V)</span>
+            <input id="setTerminal" type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <span>粘贴后自动按回车</span>
+            <input id="setEnter" type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <span>粘贴后追加空格</span>
+            <input id="setSpace" type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <span>自动恢复原剪贴板</span>
+            <input id="setRestore" type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <span>仅复制到剪贴板 (不自动粘贴)</span>
+            <input id="setClipOnly" type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <span>允许手机端退格删字（默认关，防误删）</span>
+            <input id="setAllowDelete" type="checkbox">
+          </label>
+        </div>
+        <p id="backendDetail" class="hint" style="margin-top:10px;"></p>
+      </section>
+    </aside>
+
+    <section class="d-stack">
+      <section class="card">
+        <h2>三步开始使用</h2>
+        <div class="steps-inline">
+          <div class="step-card"><span class="step-num">1</span>手机扫码打开只有一个大输入框的网页</div>
+          <div class="step-card"><span class="step-num">2</span>电脑光标放到任意输入位置（微信/终端/编辑器）</div>
+          <div class="step-card"><span class="step-num">3</span>手机按住搜狗空格说话，有新内容即刻自动同步上屏（免按发送）</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3 秒光标输入自测</h2>
+        <div class="test-row">
+          <input id="testTextInput" class="input" type="text" value="你好，隔空输字测试成功！">
+          <button id="testSendBtn" class="btn btn-primary" type="button">3 秒后输入到光标</button>
+        </div>
+        <p class="hint">点按钮后立刻把鼠标光标点到任意文本框或终端里，3 秒后文字会自动输入到那里。</p>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>实时接收记录 (<span id="histCount">0</span>)</span>
+          <button id="clearHistBtn" class="btn btn-ghost btn-sm" type="button">清空记录</button>
+        </h2>
+        <div id="histEmpty" class="empty-box">等待手机发送文字…</div>
+        <div id="histList" class="feed-list"></div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toastEl" class="toast hidden"></div>
+  <script src="/static/desktop.js"></script>
+</body>
+</html>

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d12">
+  <title>隔空输字</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="mobile-body">
+  <header class="m-header">
+    <div class="m-brand">
+      <span class="m-dot-logo">字</span>
+      <span class="m-title">隔空输字</span>
+    </div>
+    <div class="m-header-right">
+      <span id="connStatus" class="status-pill"><span class="status-dot"></span>连接中</span>
+      <button id="openSheetBtn" class="btn btn-sm" type="button">设置/历史</button>
+    </div>
+  </header>
+
+  <main class="m-main">
+    <div class="composer-card">
+      <textarea
+        id="inputBox"
+        class="big-input"
+        placeholder="点此按住搜狗空格说话，有新内容即刻自动同步到电脑光标…"
+        enterkeyhint="enter"
+        autocomplete="off"
+        autocorrect="off"
+        spellcheck="false"
+        autofocus
+      ></textarea>
+      <button id="clearBtn" class="m-clear-btn hidden" type="button" aria-label="清空输入框（不删电脑内容）">×</button>
+      <div class="m-status-row">
+        <span id="syncStateBadge" class="badge-countdown">实时同步就绪</span>
+        <span id="charCount">0 字</span>
+      </div>
+      <div class="countdown-track">
+        <div id="countdownBar" class="countdown-bar"></div>
+      </div>
+    </div>
+
+    <!-- Real-time mode control strip (default) -->
+    <div id="liveControls" class="m-controls">
+      <button id="liveToggleBtn" class="auto-toggle active" type="button" role="switch" aria-checked="true">
+        <span id="liveToggleLabel">实时自动同步</span>
+        <span class="switch-track"></span>
+      </button>
+      <button id="newParagraphBtn" class="btn new-para-btn" type="button">清空重说</button>
+    </div>
+
+    <!-- Manual / pause-auto fallback strip (only shown when realtime sync is turned OFF) -->
+    <div id="manualControls" class="m-controls hidden">
+      <button id="autoToggleBtn" class="auto-toggle" type="button" role="switch" aria-checked="false">
+        <span id="autoToggleLabel">停顿 1 秒自动发</span>
+        <span class="switch-track"></span>
+      </button>
+      <button id="sendBtn" class="btn btn-primary send-btn" type="button">发送</button>
+    </div>
+  </main>
+
+  <!-- Settings & History Bottom Sheet -->
+  <div id="sheetBackdrop" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h2>设置与发送历史</h2>
+        <button id="closeSheetBtn" class="btn btn-ghost btn-sm" type="button">关闭</button>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">同步模式</div>
+        <label class="toggle-row">
+          <span>一旦有新内容立即同步到电脑（免按发送）</span>
+          <input id="optRealtime" type="checkbox" checked>
+        </label>
+        <label class="toggle-row">
+          <span>实时模式下跳过纯拼音候选过程</span>
+          <input id="optSkipPinyin" type="checkbox" checked>
+        </label>
+        <label class="toggle-row">
+          <span>3 秒无新文字自动清空文本框（不动电脑）</span>
+          <input id="optAutoClear" type="checkbox" checked>
+        </label>
+        <label class="toggle-row">
+          <span>允许同步退格删字（默认关闭，防误删电脑）</span>
+          <input id="optAllowDelete" type="checkbox">
+        </label>
+        <div class="chip-row" style="margin-top:2px;">
+          <button id="resendAllBtn" class="btn btn-sm" type="button">补发输入框全部内容</button>
+          <button id="resumeLiveBtn" class="btn btn-sm" type="button">仅重置同步基线</button>
+        </div>
+      </div>
+
+      <div class="sheet-section" id="manualDelaySection">
+        <div class="sheet-label">手动模式下的自动发送停顿时间</div>
+        <div id="delayChips" class="chip-row">
+          <button class="chip" data-ms="600" type="button">0.6 秒</button>
+          <button class="chip active" data-ms="1000" type="button">1 秒</button>
+          <button class="chip" data-ms="1500" type="button">1.5 秒</button>
+          <button class="chip" data-ms="2000" type="button">2 秒</button>
+          <button class="chip" data-ms="3000" type="button">3 秒</button>
+        </div>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">电脑光标行为</div>
+        <label class="toggle-row">
+          <span>终端粘贴模式 (Ctrl+Shift+V)</span>
+          <input id="optTerminal" type="checkbox">
+        </label>
+        <label class="toggle-row">
+          <span>手动发送后自动回车</span>
+          <input id="optEnter" type="checkbox">
+        </label>
+        <label class="toggle-row">
+          <span>手动发送后追加空格</span>
+          <input id="optSpace" type="checkbox">
+        </label>
+        <label class="toggle-row">
+          <span>手动模式下键盘回车直接发送</span>
+          <input id="optEnterSend" type="checkbox" checked>
+        </label>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">遥控电脑按键</div>
+        <div class="key-pad">
+          <button class="btn btn-sm" data-key="backspace" type="button">⌫ 退格</button>
+          <button class="btn btn-sm" data-key="space" type="button">␣ 空格</button>
+          <button class="btn btn-sm" data-key="enter" type="button">↵ 回车</button>
+          <button class="btn btn-sm" data-key="tab" type="button">⇥ Tab</button>
+          <button class="btn btn-sm" data-key="undo" type="button">撤销</button>
+        </div>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">最近已同步（点击重新输入到电脑）</div>
+        <div id="mHistoryEmpty" class="hint" style="margin:0;">暂无记录</div>
+        <div id="mHistoryList" class="history-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastEl" class="toast hidden"></div>
+  <script src="/static/mobile.js"></script>
+</body>
+</html>

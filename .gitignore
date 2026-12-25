@@ -1,0 +1,55 @@
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.Python
+build/
+dist/
+.venv/
+venv/
+env/
+
+# Local configs, secrets, certificates & keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets.*
+config.local.*
+*.local.json
+adb_config.json
+*credentials*
+*secret*
+*token*
+
+# Runtime data, logs, databases & temporary captures
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+data/
+logs/
+captures/
+screenshots/
+debug_*.png
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
