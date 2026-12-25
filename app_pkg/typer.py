@@ -15,8 +15,8 @@ ALLOWED_KEYS = ("enter", "space", "backspace", "tab", "undo")
 
 
 MAX_AUTO_BACKSPACES = 40
-PRE_PASTE_SETTLE_SEC = 0.075
-KEY_HOLD_SEC = 0.025
+PRE_PASTE_SETTLE_SEC = 0.08
+KEY_HOLD_SEC = 0.03
 POST_PASTE_COOLDOWN_SEC = 0.18
 ALT_POLL_INTERVAL_SEC = 0.025
 
@@ -146,6 +146,7 @@ class CursorTyper:
             keys = [
                 ecodes.KEY_LEFTCTRL,
                 ecodes.KEY_LEFTSHIFT,
+                ecodes.KEY_RIGHTSHIFT,
                 ecodes.KEY_V,
                 ecodes.KEY_Z,
                 ecodes.KEY_ENTER,
@@ -269,16 +270,18 @@ class CursorTyper:
     def _send_paste_keystroke(self, terminal_mode: bool) -> str:
         if self._uinput is not None:
             e = self._ecodes
+            # Use KEY_RIGHTSHIFT for Ctrl+Shift+V so fcitx5's default Shift_L trigger
+            # cannot swallow the Shift modifier and turn the chord into bare Ctrl+V (^V).
             combo = (
-                [e.KEY_LEFTCTRL, e.KEY_LEFTSHIFT, e.KEY_V]
+                [e.KEY_LEFTCTRL, e.KEY_RIGHTSHIFT, e.KEY_V]
                 if terminal_mode
                 else [e.KEY_LEFTCTRL, e.KEY_V]
             )
             self._tap_combo_uinput(combo)
-            return "uinput"
-        names = ["Control_L", "Shift_L", "v"] if terminal_mode else ["Control_L", "v"]
+            return "uinput(C+S+V)" if terminal_mode else "uinput(C+V)"
+        names = ["Control_L", "Shift_R", "v"] if terminal_mode else ["Control_L", "v"]
         self._tap_combo_xtest(names)
-        return "xtest"
+        return "xtest(C+S+V)" if terminal_mode else "xtest(C+V)"
 
     def type_text(
         self,

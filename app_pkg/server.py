@@ -297,7 +297,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         return
 
                     cfg = state.get_settings()
-                    terminal_mode = bool(body.get("terminal_mode", cfg["terminal_mode"]))
+                    # Authoritative server setting: never let stale cached phone tabs
+                    # downgrade terminal_mode (Ctrl+Shift+V) back to Ctrl+V (^V).
+                    terminal_mode = bool(cfg["terminal_mode"])
                     append_enter = bool(body.get("append_enter", cfg["append_enter"]))
                     append_space = bool(body.get("append_space", cfg["append_space"]))
                     restore_clip = bool(body.get("restore_clipboard", cfg["restore_clipboard"]))
@@ -339,7 +341,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     raw_insert = str(body.get("insert_text") or "")
                     cfg = state.get_settings()
                     allow_delete = bool(cfg.get("allow_delete", False))
-                    terminal_mode = bool(body.get("terminal_mode", cfg["terminal_mode"]))
+                    # Authoritative server setting: stale cached phone tabs must not downgrade
+                    # Ctrl+Shift+V back to bare Ctrl+V (which prints literal ^V in terminals).
+                    terminal_mode = bool(cfg["terminal_mode"])
                     restore_clip = bool(body.get("restore_clipboard", cfg["restore_clipboard"]))
                     clipboard_only = bool(body.get("clipboard_only", cfg["clipboard_only"]))
 
