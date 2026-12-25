@@ -13,7 +13,7 @@ import urllib.request
 from typing import Callable
 
 from PyQt6.QtCore import Qt, QEvent, QPoint, QRect, QRectF, QSize, QTimer, pyqtSignal, QObject
-from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -24,11 +24,13 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -734,13 +736,18 @@ class MainWindow(QMainWindow):
         self._hold_busy = False
         self._desired_hold: bool | None = None
         self._closing = False
+        self._quitting = False
+        self._tray_hint_shown = False
+        self.tray: QSystemTrayIcon | None = None
         self.hotkey = GlobalHotkeyListener(
             on_change=lambda active: self._safe_emit(self.signals.hotkey_changed, active),
             on_status=lambda ok, msg: self._safe_emit(self.signals.hotkey_status, ok, msg),
         )
 
         self.setWindowTitle("隔空输字 · 电脑 ADB 长按控制器")
-        self.setWindowIcon(make_mic_icon(36, color="#ffffff", active=False, bg_circle="#4f8cff"))
+        self._tray_icon_off = make_mic_icon(36, color="#ffffff", active=False, bg_circle="#4f8cff")
+        self._tray_icon_on = make_mic_icon(36, color="#ffffff", active=True, bg_circle="#ff4d6d")
+        self.setWindowIcon(self._tray_icon_off)
         self._main_mic_off = make_mic_icon(30, color="#ffffff", active=False)
         self._main_mic_on = make_mic_icon(30, color="#ffffff", active=True)
         self.resize(960, 740)
@@ -752,6 +759,7 @@ class MainWindow(QMainWindow):
         self.mini_bar.position_changed.connect(self._on_mini_pos_changed)
 
         self._build_ui()
+        self._init_tray()
         self._wire_signals()
 
         self.elapsed_timer = QTimer(self)
@@ -1459,6 +1467,14 @@ class MainWindow(QMainWindow):
         self.hold_btn.blockSignals(False)
         self.mini_bar.sync_hold_state(holding, elapsed)
         self.mini_bar.update()
+        if self.tray is not None:
+            self.tray.setIcon(self._tray_icon_on if holding else self._tray_icon_off)
+            self.tray_hold_action.setText("松开长按说话" if holding else "开启长按说话")
+            self.tray.setToolTip(
+                f"隔空输字 · 正在长按说话 {elapsed:04.1f}s"
+                if holding
+                else "隔空输字 · 待机（Alt+Shift 按住说话）"
+            )
 
     def _update_elapsed_label(self) -> None:
         if self.adb.is_holding:
@@ -1529,15 +1545,122 @@ class MainWindow(QMainWindow):
             )
             self.latest_text_label.setText(latest)
 
+    # ---- System Tray ----
+    def _init_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(self._tray_icon_off, self)
+        tray.setToolTip("隔空输字 · 待机（Alt+Shift 按住说话）")
+
+        menu = QMenu()
+        menu.setStyleSheet(
+            """
+            QMenu {
+                background-color: #131722;
+                border: 1px solid #2c3448;
+                border-radius: 10px;
+                padding: 5px;
+                color: #f4f6fb;
+            }
+            QMenu::item {
+                padding: 7px 18px;
+                border-radius: 6px;
+            }
+            QMenu::item:selected {
+                background-color: #24375a;
+                color: #ffffff;
+            }
+            QMenu::separator {
+                height: 1px;
+                background: #252c3e;
+                margin: 4px 8px;
+            }
+            """
+        )
+
+        show_action = QAction("显示主界面", self)
+        show_action.triggered.connect(self._restore_main_window)
+        menu.addAction(show_action)
+
+        self.tray_mini_action = QAction("切换悬浮按钮模式", self)
+        self.tray_mini_action.triggered.connect(self._toggle_mini_from_tray)
+        menu.addAction(self.tray_mini_action)
+
+        self.tray_hold_action = QAction("开启长按说话", self)
+        self.tray_hold_action.triggered.connect(
+            lambda: self._on_hold_toggled(not self.adb.is_holding)
+        )
+        menu.addAction(self.tray_hold_action)
+
+        menu.addSeparator()
+
+        quit_action = QAction("退出程序", self)
+        quit_action.triggered.connect(self.quit_app)
+        menu.addAction(quit_action)
+
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self.tray = tray
+
+    def _restore_main_window(self) -> None:
+        self.mini_bar.hide()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _toggle_mini_from_tray(self) -> None:
+        if self.mini_bar.isVisible():
+            self._restore_main_window()
+        else:
+            self._enter_mini_mode()
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            if self.isVisible() and not self.isMinimized():
+                self.hide()
+            else:
+                self._restore_main_window()
+
+    def quit_app(self) -> None:
+        self._quitting = True
+        self._closing = True
+        self._safe_release_sync()
+        if self.tray is not None:
+            self.tray.hide()
+        self.mini_bar.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
     def _safe_release_sync(self) -> None:
         self.hotkey.close()
         if self.adb.is_holding:
             self.adb.stop_hold()
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        # Clicking window close (×) hides to system tray instead of exiting.
+        if not self._quitting and self.tray is not None and self.tray.isVisible():
+            event.ignore()
+            self.hide()
+            if not self._tray_hint_shown:
+                self._tray_hint_shown = True
+                self.tray.showMessage(
+                    "隔空输字仍在后台运行",
+                    "已最小化到系统托盘，Alt+Shift 按住说话继续生效；右键托盘图标可退出。",
+                    QSystemTrayIcon.MessageIcon.Information,
+                    2600,
+                )
+            return
+
         if not self._closing:
             self._closing = True
             self._safe_release_sync()
+            if self.tray is not None:
+                self.tray.hide()
             self.mini_bar.close()
         super().closeEvent(event)
 
@@ -1552,11 +1675,16 @@ def main() -> None:
     ):
         os.environ["QT_QPA_PLATFORM"] = "xcb"
 
-    # Ensure Ctrl+C closes cleanly and releases any active touch
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
     app = QApplication(sys.argv)
     app.setApplicationName("隔空输字 ADB 控制器")
+    app.setQuitOnLastWindowClosed(not QSystemTrayIcon.isSystemTrayAvailable())
     win = MainWindow()
+
+    def _handle_term(_signum, _frame) -> None:
+        QTimer.singleShot(0, win.quit_app)
+
+    signal.signal(signal.SIGINT, _handle_term)
+    signal.signal(signal.SIGTERM, _handle_term)
     win.show()
     sys.exit(app.exec())
 
