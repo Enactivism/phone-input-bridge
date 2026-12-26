@@ -19,6 +19,9 @@ PRE_PASTE_SETTLE_SEC = 0.08
 KEY_HOLD_SEC = 0.03
 POST_PASTE_COOLDOWN_SEC = 0.18
 ALT_POLL_INTERVAL_SEC = 0.025
+WL_COPY_TIMEOUT_SEC = 0.6
+XCLIP_TIMEOUT_SEC = 1.5
+WL_COPY_BACKOFF_SEC = 30.0
 
 
 class _AltKeyWatcher:
@@ -116,6 +119,9 @@ class CursorTyper:
         self._ecodes: Any = None
         self._clipboard_cmd: str | None = None
         self._paste_cmd: list[str] | None = None
+        self._clip_writers: list[tuple[str, list[str], float]] = []
+        self._clip_readers: list[tuple[str, list[str]]] = []
+        self._wl_copy_backoff_until = 0.0
         self._restore_timer: threading.Timer | None = None
         self._restore_gen = 0
         self._alt_watcher = _AltKeyWatcher()
@@ -129,15 +135,30 @@ class CursorTyper:
         self._init_uinput()
 
     def _detect_clipboard(self) -> None:
-        if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
-            self._clipboard_cmd = "wl-copy"
-            self._paste_cmd = ["wl-paste", "-n"] if shutil.which("wl-paste") else None
-        elif shutil.which("xclip"):
-            self._clipboard_cmd = "xclip"
-            self._paste_cmd = ["xclip", "-selection", "clipboard", "-o"]
-        elif shutil.which("wl-copy"):
-            self._clipboard_cmd = "wl-copy"
-            self._paste_cmd = ["wl-paste", "-n"] if shutil.which("wl-paste") else None
+        writers: list[tuple[str, list[str], float]] = []
+        readers: list[tuple[str, list[str]]] = []
+        has_wl_copy = bool(shutil.which("wl-copy"))
+        has_wl_paste = bool(shutil.which("wl-paste"))
+        has_xclip = bool(shutil.which("xclip"))
+        has_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+        has_display = bool(os.environ.get("DISPLAY"))
+
+        if has_wayland and has_wl_copy:
+            writers.append(("wl-copy", ["wl-copy", "--type", "text/plain;charset=utf-8"], WL_COPY_TIMEOUT_SEC))
+            if has_wl_paste:
+                readers.append(("wl-paste", ["wl-paste", "-n"]))
+        if has_xclip and (has_display or not writers):
+            writers.append(("xclip", ["xclip", "-selection", "clipboard", "-in"], XCLIP_TIMEOUT_SEC))
+            readers.append(("xclip", ["xclip", "-selection", "clipboard", "-o"]))
+        if has_wl_copy and not any(name == "wl-copy" for name, _, _ in writers):
+            writers.append(("wl-copy", ["wl-copy", "--type", "text/plain;charset=utf-8"], WL_COPY_TIMEOUT_SEC))
+            if has_wl_paste:
+                readers.append(("wl-paste", ["wl-paste", "-n"]))
+
+        self._clip_writers = writers
+        self._clip_readers = readers
+        self._clipboard_cmd = writers[0][0] if writers else None
+        self._paste_cmd = readers[0][1] if readers else None
 
     def _init_uinput(self) -> None:
         try:
@@ -185,57 +206,76 @@ class CursorTyper:
         }
 
     def _read_clipboard(self) -> bytes | None:
-        if not self._paste_cmd:
-            return None
-        try:
-            proc = subprocess.run(
-                self._paste_cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                timeout=1.0,
-                check=False,
-            )
-            if proc.returncode == 0:
-                return proc.stdout
-        except Exception:
-            pass
+        now = time.monotonic()
+        for name, cmd in self._clip_readers:
+            if name == "wl-paste" and now < self._wl_copy_backoff_until and len(self._clip_readers) > 1:
+                continue
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    timeout=WL_COPY_TIMEOUT_SEC if name == "wl-paste" else 1.0,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    return proc.stdout
+            except Exception:
+                continue
         return None
 
+    @staticmethod
+    def _run_clip_writer(cmd: list[str], data: bytes, timeout: float) -> bool:
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            # Important: wl-copy/xclip fork a daemon holding the selection; do NOT capture stdout/stderr
+            # or wait() may block forever waiting for inherited pipes to close.
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+            assert proc.stdin is not None
+            proc.stdin.write(data)
+            proc.stdin.close()
+            proc.wait(timeout=timeout)
+            return proc.returncode == 0
+        except Exception:
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    pass
+            return False
+
     def _write_clipboard(self, data: bytes) -> bool:
-        if self._clipboard_cmd == "wl-copy":
-            try:
-                # Important: wl-copy forks a daemon holding the selection; do NOT capture stdout/stderr
-                # or subprocess.run may block forever waiting for the pipe to close!
-                proc = subprocess.Popen(
-                    ["wl-copy", "--type", "text/plain;charset=utf-8"],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    close_fds=True,
-                )
-                assert proc.stdin is not None
-                proc.stdin.write(data)
-                proc.stdin.close()
-                proc.wait(timeout=1.5)
-                return proc.returncode == 0
-            except Exception:
-                return False
-        if self._clipboard_cmd == "xclip":
-            try:
-                proc = subprocess.Popen(
-                    ["xclip", "-selection", "clipboard", "-in"],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    close_fds=True,
-                )
-                assert proc.stdin is not None
-                proc.stdin.write(data)
-                proc.stdin.close()
-                proc.wait(timeout=1.5)
-                return proc.returncode == 0
-            except Exception:
-                return False
+        if not self._clip_writers:
+            return False
+        now = time.monotonic()
+        # Try preferred backend first; skip wl-copy briefly if it recently stalled on Mutter focus.
+        ordered = [
+            entry
+            for entry in self._clip_writers
+            if not (entry[0] == "wl-copy" and now < self._wl_copy_backoff_until and len(self._clip_writers) > 1)
+        ]
+        if not ordered:
+            ordered = list(self._clip_writers)
+
+        wl_failed = False
+        for name, cmd, timeout in ordered:
+            if self._run_clip_writer(cmd, data, timeout):
+                if name == "wl-copy":
+                    self._wl_copy_backoff_until = 0.0
+                elif wl_failed:
+                    # GNOME Mutter can temporarily withhold wl_keyboard.enter from wl-copy's
+                    # invisible surface; back off briefly so consecutive chunks stay fast via xclip.
+                    self._wl_copy_backoff_until = time.monotonic() + WL_COPY_BACKOFF_SEC
+                return True
+            if name == "wl-copy":
+                wl_failed = True
         return False
 
     def _tap_combo_uinput(self, keycodes: list[int]) -> None:
