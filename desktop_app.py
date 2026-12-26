@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (
 
 from app_pkg.adb_controller import AdbConfigStore, AdbController, AdbDevice
 from app_pkg.hotkey import GlobalHotkeyListener
+from app_pkg.voice_orb import VoiceOrbOverlay
 
 STYLE_SHEET = """
 QMainWindow, QWidget#root, QWidget#miniRoot {
@@ -758,6 +759,8 @@ class MainWindow(QMainWindow):
         self.mini_bar.toggle_requested.connect(self._on_hold_toggled)
         self.mini_bar.position_changed.connect(self._on_mini_pos_changed)
 
+        self.voice_orb = VoiceOrbOverlay()
+
         self._build_ui()
         self._init_tray()
         self._wire_signals()
@@ -1390,6 +1393,7 @@ class MainWindow(QMainWindow):
             self.hotkey.start()
         else:
             self.hotkey.stop()
+            self.voice_orb.set_active(False)
             self._handle_hotkey_status(False, "全局快捷键 Alt+Shift 已关闭")
 
     def _handle_hotkey_status(self, ok: bool, msg: str) -> None:
@@ -1400,7 +1404,9 @@ class MainWindow(QMainWindow):
 
     def _handle_hotkey_changed(self, active: bool) -> None:
         if not self.cfg.hotkey_enabled:
+            self.voice_orb.set_active(False)
             return
+        self.voice_orb.set_active(active)
         self._request_hold_state(active, source="Alt+Shift")
 
     def _on_hold_toggled(self, checked: bool) -> None:
@@ -1539,8 +1545,12 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(80, self.mini_bar.raise_)
 
     def _keep_mini_on_top(self) -> None:
-        if self.mini_bar.isVisible() and not self._closing:
+        if self._closing:
+            return
+        if self.mini_bar.isVisible():
             self.mini_bar.raise_()
+        if self.voice_orb.isVisible():
+            self.voice_orb.raise_()
 
     def _exit_mini_mode(self) -> None:
         self.mini_bar.hide()
@@ -1689,6 +1699,8 @@ class MainWindow(QMainWindow):
         self._safe_release_sync()
         if self.tray is not None:
             self.tray.hide()
+        self.voice_orb.set_active(False)
+        self.voice_orb.close()
         self.mini_bar.close()
         app = QApplication.instance()
         if app is not None:
@@ -1719,6 +1731,8 @@ class MainWindow(QMainWindow):
             self._safe_release_sync()
             if self.tray is not None:
                 self.tray.hide()
+            self.voice_orb.set_active(False)
+            self.voice_orb.close()
             self.mini_bar.close()
         super().closeEvent(event)
 
