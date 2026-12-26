@@ -22,9 +22,14 @@
   const LIVE_DEBOUNCE_MS = 320;
   const ASCII_PINYIN_RE = /^[a-zA-Z0-9'\s\-.,]+$/;
 
+  function genUtteranceId() {
+    return `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
   let isComposing = false;
   let composingData = "";
   let syncedText = "";
+  let utteranceId = genUtteranceId();
   let liveDebounceTimer = null;
   let idleClearTimer = null;
   let syncInFlight = false;
@@ -226,6 +231,7 @@
       if (!cur.length || cur !== syncedText) return;
       $("inputBox").value = "";
       syncedText = "";
+      utteranceId = genUtteranceId();
       composingData = "";
       updateCounter();
       setSyncBadge("已自动清空，可继续说", "ok");
@@ -280,6 +286,7 @@
     // Safety: clearing the entire phone box never wipes a whole document on PC
     if (cur === "" && syncedText.length > 0) {
       syncedText = "";
+      utteranceId = genUtteranceId();
       setSyncBadge("已清空（电脑保留）", "ok");
       return;
     }
@@ -304,17 +311,12 @@
         safeInsert = insertText;
       }
     } else {
-      // Safe append-only mode (default): never send Backspaces to PC when clearing
-      // the web box or when Sogou revises punctuation inside earlier text.
+      // Send fallback append-only insert_text for older servers, while also passing
+      // utterance_id + full_text so the server can safely apply IME corrections
+      // (e.g. Sogou rewriting Chinese misrecognition into English) without touching
+      // pre-existing PC text.
       safeDelete = 0;
       safeInsert = computeSafeAppend(syncedText, cur);
-    }
-
-    if (safeDelete === 0 && !safeInsert) {
-      syncedText = cur;
-      setSyncBadge("已同步（电脑保留）", "ok");
-      scheduleIdleClear();
-      return;
     }
 
     syncInFlight = true;
@@ -323,18 +325,21 @@
     $("countdownBar").style.width = "100%";
 
     const snapshot = cur;
+    const reqUtteranceId = utteranceId;
     try {
       const res = await api("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          utterance_id: reqUtteranceId,
+          full_text: snapshot,
           delete_count: safeDelete,
           insert_text: safeInsert,
         }),
       });
       if (res.ok) {
         syncedText = snapshot;
-        setSyncBadge("已同步", "ok");
+        setSyncBadge(res.corrected || res.revised ? "已同步纠错" : "已同步", "ok");
         scheduleIdleClear();
       } else {
         setSyncBadge("同步失败", "err");
@@ -428,9 +433,11 @@
         if (cur === rawText || cur.replace(/\n+$/, "") === text) {
           $("inputBox").value = "";
           syncedText = "";
+          utteranceId = genUtteranceId();
         } else if (cur.startsWith(rawText)) {
           $("inputBox").value = cur.slice(rawText.length);
           syncedText = "";
+          utteranceId = genUtteranceId();
         }
         updateCounter();
       }
@@ -460,6 +467,7 @@
     cancelAutoTimer();
     $("inputBox").value = "";
     syncedText = "";
+    utteranceId = genUtteranceId();
     composingData = "";
     updateCounter();
     setSyncBadge(prefs.realtime ? "已重置，可继续说" : "已清空", "ok");
@@ -539,6 +547,7 @@
     if (nextVal) {
       // Treat whatever is already in the box as baseline so toggling on doesn't duplicate
       syncedText = $("inputBox").value;
+      utteranceId = genUtteranceId();
       showToast("已开启实时自动同步", "ok");
     } else {
       showToast("已切换到手动发送模式");
@@ -643,6 +652,7 @@
 
     $("resumeLiveBtn").addEventListener("click", () => {
       syncedText = box.value;
+      utteranceId = genUtteranceId();
       setSyncBadge("基线已重置", "ok");
       showToast("已将当前文本设为已同步基线", "ok");
       $("sheetBackdrop").classList.add("hidden");

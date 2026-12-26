@@ -70,6 +70,7 @@ class AppState:
             "restore_clipboard": False,
             "clipboard_only": False,
             "allow_delete": False,
+            "smart_correction": True,
         }
 
     def record_synced_text(self, text: str) -> None:
@@ -112,6 +113,7 @@ class AppState:
                 "restore_clipboard",
                 "clipboard_only",
                 "allow_delete",
+                "smart_correction",
             ):
                 if k in patch:
                     self.settings[k] = bool(patch[k])
@@ -339,13 +341,62 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     body = self._read_json()
                     raw_delete = max(0, int(body.get("delete_count") or 0))
                     raw_insert = str(body.get("insert_text") or "")
+                    utterance_id = str(body.get("utterance_id") or "").strip()
+                    has_full_text = "full_text" in body and body.get("full_text") is not None
+                    full_text = str(body.get("full_text") or "") if has_full_text else ""
                     cfg = state.get_settings()
                     allow_delete = bool(cfg.get("allow_delete", False))
+                    smart_correction = bool(cfg.get("smart_correction", True))
                     # Authoritative server setting: stale cached phone tabs must not downgrade
                     # Ctrl+Shift+V back to bare Ctrl+V (which prints literal ^V in terminals).
                     terminal_mode = bool(cfg["terminal_mode"])
                     restore_clip = bool(body.get("restore_clipboard", cfg["restore_clipboard"]))
                     clipboard_only = bool(body.get("clipboard_only", cfg["clipboard_only"]))
+
+                    if smart_correction and not allow_delete and utterance_id and has_full_text:
+                        if not full_text:
+                            self._send_json(
+                                {"ok": True, "method": "safe-skip", "deleted": 0, "inserted": 0}
+                            )
+                            return
+                        fallback_insert = (
+                            safe_append_against_recent(state.get_recent_text(), raw_insert)
+                            if raw_delete > 0
+                            else raw_insert
+                        )
+                        res = state.typer.sync_utterance(
+                            utterance_id=utterance_id,
+                            full_text=full_text,
+                            fallback_insert=fallback_insert,
+                            terminal_mode=terminal_mode,
+                            restore_clipboard=restore_clip,
+                            clipboard_only=clipboard_only,
+                        )
+                        if res.get("method") in ("noop", "safe-skip"):
+                            self._send_json(res, status=200)
+                            return
+                        if res.get("ok"):
+                            state.record_synced_text(full_text)
+                        preview = (
+                            f"[纠正] {full_text}"
+                            if res.get("corrected") or res.get("revised")
+                            else (raw_insert if (raw_insert and not res.get("queued")) else full_text)
+                        )
+                        entry = {
+                            "id": uuid.uuid4().hex[:10],
+                            "text": preview,
+                            "length": len(full_text),
+                            "deleted": int(res.get("deleted", 0)),
+                            "ok": bool(res.get("ok")),
+                            "method": f"live/{res.get('method', '')}",
+                            "error": res.get("error", ""),
+                            "source": "mobile-live",
+                            "time": datetime.now().strftime("%H:%M:%S"),
+                        }
+                        state.add_history(entry)
+                        state.broker.publish("text_sent", {"entry": entry})
+                        self._send_json({**res, "entry": entry}, status=200 if res.get("ok") else 500)
+                        return
 
                     if allow_delete:
                         delete_count = min(raw_delete, 6)
