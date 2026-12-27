@@ -253,6 +253,12 @@ class VoiceOrbOverlay(QWidget):
         )
         painter.end()
 
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._target_active = False
+        self._opacity = 0.0
+        self._timer.stop()
+        super().closeEvent(event)
+
     @classmethod
     def render_orb(
         cls,

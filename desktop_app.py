@@ -736,6 +736,9 @@ class MainWindow(QMainWindow):
         self._scan_in_flight = False
         self._hold_busy = False
         self._desired_hold: bool | None = None
+        self._ptt_lock = threading.Lock()
+        self._ptt_pending: bool | None = None
+        self._ptt_sending = False
         self._closing = False
         self._quitting = False
         self._tray_hint_shown = False
@@ -1387,6 +1390,38 @@ class MainWindow(QMainWindow):
 
         self._run_bg(job)
 
+    def _notify_bridge_ptt(self, active: bool) -> None:
+        """Broadcast Alt+Shift hold state to the local bridge server in strict order."""
+        desired = bool(active)
+        with self._ptt_lock:
+            self._ptt_pending = desired
+            if self._ptt_sending:
+                return
+            self._ptt_sending = True
+        port = self.cfg.bridge_port
+
+        def worker() -> None:
+            while True:
+                with self._ptt_lock:
+                    val = self._ptt_pending
+                    self._ptt_pending = None
+                    if val is None:
+                        self._ptt_sending = False
+                        return
+                try:
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/ptt",
+                        data=json.dumps({"active": val}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=1.0):
+                        pass
+                except Exception:
+                    pass
+
+        self._run_bg(worker)
+
     def _on_hotkey_toggled(self, enabled: bool) -> None:
         self.cfg.hotkey_enabled = enabled
         if enabled:
@@ -1394,6 +1429,7 @@ class MainWindow(QMainWindow):
         else:
             self.hotkey.stop()
             self.voice_orb.set_active(False)
+            self._notify_bridge_ptt(False)
             self._handle_hotkey_status(False, "全局快捷键 Alt+Shift 已关闭")
 
     def _handle_hotkey_status(self, ok: bool, msg: str) -> None:
@@ -1405,8 +1441,10 @@ class MainWindow(QMainWindow):
     def _handle_hotkey_changed(self, active: bool) -> None:
         if not self.cfg.hotkey_enabled:
             self.voice_orb.set_active(False)
+            self._notify_bridge_ptt(False)
             return
         self.voice_orb.set_active(active)
+        self._notify_bridge_ptt(active)
         self._request_hold_state(active, source="Alt+Shift")
 
     def _on_hold_toggled(self, checked: bool) -> None:
@@ -1708,6 +1746,17 @@ class MainWindow(QMainWindow):
 
     def _safe_release_sync(self) -> None:
         self.hotkey.close()
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{self.cfg.bridge_port}/api/ptt",
+                data=json.dumps({"active": False}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=0.6):
+                pass
+        except Exception:
+            pass
         if self.adb.is_holding:
             self.adb.stop_hold()
 

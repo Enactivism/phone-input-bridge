@@ -61,6 +61,7 @@ class AppState:
         self.history: collections.deque[dict[str, Any]] = collections.deque(maxlen=120)
         self._recent_buffer = ""
         self._recent_ts = 0.0
+        self.ptt_active = False
         self.settings: dict[str, Any] = {
             # Default True: Ctrl+Shift+V pastes natively into xfce4-terminal/other terminals
             # AND pastes plain text into Chrome, Electron, Antigravity, Firefox, GTK/Qt apps.
@@ -99,6 +100,15 @@ class AppState:
     def clear_history(self) -> None:
         with self._lock:
             self.history.clear()
+
+    def get_ptt_active(self) -> bool:
+        with self._lock:
+            return self.ptt_active
+
+    def set_ptt_active(self, active: bool) -> bool:
+        with self._lock:
+            self.ptt_active = bool(active)
+            return self.ptt_active
 
     def get_settings(self) -> dict[str, Any]:
         with self._lock:
@@ -201,6 +211,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             try:
                 hello = json.dumps({"clients": state.broker.client_count()})
                 self.wfile.write(f"event: connected\ndata: {hello}\n\n".encode("utf-8"))
+                ptt = json.dumps({"active": state.get_ptt_active()})
+                self.wfile.write(f"event: ptt_state\ndata: {ptt}\n\n".encode("utf-8"))
                 self.wfile.flush()
                 while True:
                     try:
@@ -264,6 +276,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "settings": state.get_settings(),
                         "allowed_keys": list(ALLOWED_KEYS),
                         "clients": state.broker.client_count(),
+                        "ptt_active": state.get_ptt_active(),
                     }
                 )
                 return
@@ -467,6 +480,17 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     updated = state.update_settings(body)
                     state.broker.publish("settings_updated", {"settings": updated})
                     self._send_json({"ok": True, "settings": updated})
+                    return
+
+                if path == "/api/ptt":
+                    client_ip = self.client_address[0] if self.client_address else ""
+                    if client_ip not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                        self._send_json({"ok": False, "error": "仅允许本机控制器更新按住说话状态"}, 403)
+                        return
+                    body = self._read_json()
+                    active = state.set_ptt_active(bool(body.get("active", False)))
+                    state.broker.publish("ptt_state", {"active": active})
+                    self._send_json({"ok": True, "active": active})
                     return
 
                 if path == "/api/history/clear":
